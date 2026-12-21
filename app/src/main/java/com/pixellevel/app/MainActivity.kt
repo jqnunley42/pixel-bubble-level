@@ -22,7 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Adjust
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -234,7 +234,7 @@ private fun PixelLevelSettingsScreen() {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AddToHomeScreen,
+                        imageVector = Icons.AutoMirrored.Rounded.AddToHomeScreen,
                         contentDescription = null,
                     )
                     Spacer(modifier = Modifier.width(8.dp))

@@ -154,4 +154,19 @@ class LevelMathTest {
         val degenerate = LevelMath.averageUnitVectors(emptyList())
         assertEquals(Vec3(0.0, 0.0, 1.0), degenerate)
     }
+
+    @Test
+    fun gameRotationVectorReadingMatchesRotationVector() {
+        val tiltRad = Math.toRadians(6.5)
+        val up = Vec3(sin(tiltRad), 0.0, cos(tiltRad))
+        val rv = LevelMath.fromUpVector(up, SensorSource.ROTATION_VECTOR, 18)
+        val grv = LevelMath.fromUpVector(up, SensorSource.GAME_ROTATION_VECTOR, 18)
+
+        assertEquals(SensorSource.GAME_ROTATION_VECTOR, grv.sensorSource)
+        assertEquals("Game Rotation Vector", grv.sensorSource.displayName)
+        assertEquals(rv.rawPitchDeg, grv.rawPitchDeg, 1e-6)
+        assertEquals(rv.rawRollDeg, grv.rawRollDeg, 1e-6)
+        assertEquals(rv.zPlumbDeg, grv.zPlumbDeg, 1e-6)
+        assertEquals(rv.orientation, grv.orientation)
+    }
 }

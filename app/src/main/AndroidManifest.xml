@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 
     <application
         android:allowBackup="true"
@@ -36,6 +38,11 @@
         <receiver
             android:name=".widget.MeasureReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".widget.MeasureService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
     </application>
 

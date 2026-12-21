@@ -42,6 +42,7 @@ object LevelMath {
 
     enum class SensorSource(val displayName: String) {
         ROTATION_VECTOR("Rotation Vector"),
+        GAME_ROTATION_VECTOR("Game Rotation Vector"),
         GRAVITY("Gravity"),
         ACCELEROMETER("Accelerometer"),
     }

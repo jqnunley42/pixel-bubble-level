@@ -1,7 +1,6 @@
 package com.pixellevel.app.widget
 
 import android.content.Context
-import android.content.Intent
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
@@ -20,7 +19,7 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.actionSendBroadcast
+import androidx.glance.appwidget.action.actionStartService
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -88,10 +87,10 @@ private fun PixelLevelWidgetContent(fallbackSettings: PixelLevelSettings) {
         isStabilizing = state.isStabilizing,
     )
 
-    val measureIntent = Intent(context, MeasureReceiver::class.java).apply {
-        action = MeasureReceiver.ACTION_MEASURE
-    }
-    val measureAction = actionSendBroadcast(measureIntent)
+    val measureAction = actionStartService(
+        intent = MeasureService.createIntent(context),
+        isForegroundService = true,
+    )
     val density = context.resources.displayMetrics.density
 
     Box(

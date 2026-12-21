@@ -32,22 +32,28 @@ object LevelSensorSampler {
         val source: SensorSource,
     )
 
-    private fun pickBestSensor(sensorManager: SensorManager): SelectedSensor? {
+    private fun pickSensorCandidates(sensorManager: SensorManager): List<SelectedSensor> {
+        val candidates = ArrayList<SelectedSensor>(4)
         sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
-            return SelectedSensor(it, SensorSource.ROTATION_VECTOR)
+            candidates.add(SelectedSensor(it, SensorSource.ROTATION_VECTOR))
+        }
+        sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let {
+            candidates.add(SelectedSensor(it, SensorSource.GAME_ROTATION_VECTOR))
         }
         sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
-            return SelectedSensor(it, SensorSource.GRAVITY)
+            candidates.add(SelectedSensor(it, SensorSource.GRAVITY))
         }
         sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-            return SelectedSensor(it, SensorSource.ACCELEROMETER)
+            candidates.add(SelectedSensor(it, SensorSource.ACCELEROMETER))
         }
-        return null
+        return candidates
     }
 
     private fun extractUpVector(event: SensorEvent, source: SensorSource, rotMatrix: FloatArray): Vec3 {
         return when (source) {
-            SensorSource.ROTATION_VECTOR -> {
+            SensorSource.ROTATION_VECTOR,
+            SensorSource.GAME_ROTATION_VECTOR,
+            -> {
                 SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
                 // Third row of device->world rotation matrix is world +Z (sky up) in device coords.
                 Vec3(
@@ -69,24 +75,48 @@ object LevelSensorSampler {
     }
 
     /**
-     * Samples the best available motion sensor at SENSOR_DELAY_FASTEST for ~[sampleWindowMs]
-     * (collecting at least [minSamples] samples where available), averages unit vectors to remove
-     * micro-jitter, and ALWAYS unregisters the listener before returning.
+     * Tries each available motion sensor in priority order (Rotation Vector -> Game Rotation
+     * Vector -> Gravity -> Accelerometer), burst-sampling for ~[sampleWindowMs] to suppress
+     * micro-jitter. Falls back cleanly if a sensor stalls, produces no samples, or throws
+     * [SecurityException] due to rate-limiting.
      */
     suspend fun measureOnce(
         context: Context,
         sampleWindowMs: Long = 250L,
         minSamples: Int = 15,
-        hardTimeoutMs: Long = 650L,
+        hardTimeoutMs: Long = 1200L,
     ): RawLevelReading? {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
             ?: return null
-        val selected = pickBestSensor(sensorManager) ?: return null
+        val candidates = pickSensorCandidates(sensorManager)
+        if (candidates.isEmpty()) return null
 
+        for ((index, selected) in candidates.withIndex()) {
+            val timeoutMs = if (index == 0) hardTimeoutMs else minOf(hardTimeoutMs, 800L)
+            val reading = sampleSingleSensor(
+                sensorManager = sensorManager,
+                selected = selected,
+                sampleWindowMs = sampleWindowMs,
+                minSamples = minSamples,
+                hardTimeoutMs = timeoutMs,
+            )
+            if (reading != null) return reading
+        }
+        return null
+    }
+
+    private suspend fun sampleSingleSensor(
+        sensorManager: SensorManager,
+        selected: SelectedSensor,
+        sampleWindowMs: Long,
+        minSamples: Int,
+        hardTimeoutMs: Long,
+    ): RawLevelReading? {
         val collectedSamples = ArrayList<Vec3>(32)
         val lock = Any()
         val handlerThread = HandlerThread("PixelLevelSensor").apply { start() }
         val handler = Handler(handlerThread.looper)
+        var activeListener: SensorEventListener? = null
 
         try {
             val result = withTimeoutOrNull(hardTimeoutMs) {
@@ -113,12 +143,15 @@ object LevelSensorSampler {
 
                         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
                     }
+                    activeListener = listener
 
-                    val registered = sensorManager.registerListener(
-                        listener,
-                        selected.sensor,
-                        SensorManager.SENSOR_DELAY_FASTEST,
-                        handler,
+                    val registered = registerWithRateFallback(
+                        sensorManager = sensorManager,
+                        listener = listener,
+                        sensor = selected.sensor,
+                        preferredDelay = SensorManager.SENSOR_DELAY_FASTEST,
+                        fallbackDelay = SensorManager.SENSOR_DELAY_GAME,
+                        handler = handler,
                     )
 
                     if (!registered) {
@@ -137,7 +170,7 @@ object LevelSensorSampler {
 
             if (result != null) return result
 
-            // Hard timeout hit: use whatever samples were collected so slow sensors still succeed.
+            // Hard timeout hit: use whatever samples were collected so slower sensors still succeed.
             val fallbackSnapshot = synchronized(lock) { collectedSamples.toList() }
             return if (fallbackSnapshot.isNotEmpty()) {
                 buildAveragedReading(fallbackSnapshot, selected.source)
@@ -145,7 +178,28 @@ object LevelSensorSampler {
                 null
             }
         } finally {
+            activeListener?.let { sensorManager.unregisterListener(it) }
             handlerThread.quitSafely()
+        }
+    }
+
+    private fun registerWithRateFallback(
+        sensorManager: SensorManager,
+        listener: SensorEventListener,
+        sensor: Sensor,
+        preferredDelay: Int,
+        fallbackDelay: Int,
+        handler: Handler,
+    ): Boolean {
+        return try {
+            sensorManager.registerListener(listener, sensor, preferredDelay, handler)
+        } catch (_: SecurityException) {
+            // Rate-limited (e.g., mic/sensor privacy toggle or strict OEM cap): retry at lower rate.
+            try {
+                sensorManager.registerListener(listener, sensor, fallbackDelay, handler)
+            } catch (_: SecurityException) {
+                false
+            }
         }
     }
 
@@ -165,7 +219,7 @@ object LevelSensorSampler {
      */
     fun observeLiveReadings(context: Context): Flow<RawLevelReading> = callbackFlow {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val selected = sensorManager?.let { pickBestSensor(it) }
+        val selected = sensorManager?.let { pickSensorCandidates(it).firstOrNull() }
         if (sensorManager == null || selected == null) {
             close()
             return@callbackFlow
@@ -204,11 +258,13 @@ object LevelSensorSampler {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        val registered = sensorManager.registerListener(
-            listener,
-            selected.sensor,
-            SensorManager.SENSOR_DELAY_UI,
-            handler,
+        val registered = registerWithRateFallback(
+            sensorManager = sensorManager,
+            listener = listener,
+            sensor = selected.sensor,
+            preferredDelay = SensorManager.SENSOR_DELAY_UI,
+            fallbackDelay = SensorManager.SENSOR_DELAY_NORMAL,
+            handler = handler,
         )
 
         if (!registered) {

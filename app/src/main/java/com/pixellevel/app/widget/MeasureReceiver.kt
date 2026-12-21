@@ -3,6 +3,7 @@ package com.pixellevel.app.widget
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.ContextCompat
 import com.pixellevel.app.data.SettingsRepository
 import com.pixellevel.app.sensor.HapticFeedbackHelper
 import com.pixellevel.app.sensor.LevelMath
@@ -14,37 +15,42 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Backward-compatible trampoline for already-placed v1.0.0 widget PendingIntents.
+ * Forwards to [MeasureService] so SensorService receives UID-active priority; falls back to
+ * goAsync() only if starting the shortService foreground service is unexpectedly rejected.
+ */
 class MeasureReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_MEASURE) return
-        if (!isMeasuring.compareAndSet(false, true)) return
 
         val appContext = context.applicationContext
+        val forwarded = runCatching {
+            ContextCompat.startForegroundService(appContext, MeasureService.createIntent(appContext))
+        }.isSuccess
+        if (forwarded) return
+
+        if (!isFallbackMeasuring.compareAndSet(false, true)) return
         val pendingResult = goAsync()
 
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             var latestSettings = SettingsRepository.getSettings(appContext)
             try {
-                // 1. Immediate visual "Stabilizing…" feedback.
                 WidgetStateUpdater.setStabilizing(
                     context = appContext,
                     delayMs = latestSettings.stabilizationDelayMs,
                     translucencyPercent = latestSettings.translucencyPercent,
                 )
 
-                // 2. Wait stabilization delay (default 1,000 ms) so tap vibrations settle.
                 delay(latestSettings.stabilizationDelayMs)
-
-                // Refresh settings in case user adjusted calibration just before reading.
                 latestSettings = SettingsRepository.getSettings(appContext)
 
-                // 3. Burst-sample best sensor for ~250 ms at SENSOR_DELAY_FASTEST and immediately unregister.
                 val rawReading = LevelSensorSampler.measureOnce(
                     context = appContext,
                     sampleWindowMs = 250L,
                     minSamples = 15,
-                    hardTimeoutMs = 650L,
+                    hardTimeoutMs = 1200L,
                 )
 
                 if (rawReading == null) {
@@ -56,7 +62,6 @@ class MeasureReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                // 4. Compute calibrated Pitch (X), Roll (Y), and total tilt.
                 val measurement = LevelMath.applyCalibration(
                     raw = rawReading,
                     pitchOffsetDeg = latestSettings.calibrationPitchDeg,
@@ -64,10 +69,7 @@ class MeasureReceiver : BroadcastReceiver() {
                     timestampMs = System.currentTimeMillis(),
                 )
 
-                // 5. Subtle tactile click when locked in.
                 HapticFeedbackHelper.triggerMeasurementCompleteClick(appContext)
-
-                // 6. Persist into PreferencesGlanceStateDefinition and redraw widgets.
                 WidgetStateUpdater.saveMeasurement(
                     context = appContext,
                     measurement = measurement,
@@ -82,14 +84,14 @@ class MeasureReceiver : BroadcastReceiver() {
                     )
                 }
             } finally {
-                isMeasuring.set(false)
+                isFallbackMeasuring.set(false)
                 pendingResult.finish()
             }
         }
     }
 
     companion object {
-        const val ACTION_MEASURE = "com.pixellevel.app.ACTION_MEASURE"
-        private val isMeasuring = AtomicBoolean(false)
+        const val ACTION_MEASURE = MeasureService.ACTION_MEASURE
+        private val isFallbackMeasuring = AtomicBoolean(false)
     }
 }
