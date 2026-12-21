@@ -1,0 +1,57 @@
+name: Build & Release Pixel Level APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Verify APK artifact
+        run: |
+          test -f app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish latest APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Pixel Level (Latest)
+          body: |
+            Automated build of **Pixel Level** (`app-debug.apk`) from commit `${{ github.sha }}`.
+
+            ### Install on Pixel
+            1. Tap `app-debug.apk` below to download it directly on your phone.
+            2. Open the downloaded file and allow installation from your browser if prompted.
+            3. Long-press your home screen → **Widgets** → **Pixel Level**.
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: app/build/outputs/apk/debug/app-debug.apk

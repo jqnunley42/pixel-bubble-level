@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pixel Level</string>
+    <string name="widget_label">Pixel Level</string>
+    <string name="widget_description">Tap-to-measure bubble level with Material You translucency and zero background drain.</string>
+    <string name="widget_loading_text">Tap to measure</string>
+</resources>
